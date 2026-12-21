@@ -1,0 +1,27 @@
+name: verify-hotspot-benchmark
+on:
+  push:
+    branches: [verify-hotspot-benchmark]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.19.x"
+          cache: false
+      - name: benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD~2 core/circuitbreaker/circuit_breaker{,_test}.go
+          if go test -run '^$' -bench=. -benchtime=1x ./tests/benchmark/hotspot | tee /tmp/base; then echo Passed; else grep 'hotspot_benchmark_test.go' /tmp/base; fi
+          git restore core/circuitbreaker/circuit_breaker{,_test}.go
+          go test -bench=. -benchtime=1x ./tests/benchmark/hotspot
