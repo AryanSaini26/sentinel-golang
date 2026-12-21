@@ -1,0 +1,48 @@
+name: verify-sentinel-baseline
+on:
+  push:
+    branches: [verify-sentinel-baseline]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD~2 core/circuitbreaker/circuit_breaker{,_test}.go
+          if go test -race ./... | tee /tmp/baseline; then exit 1; fi
+          git restore core/circuitbreaker/circuit_breaker{,_test}.go
+          if go test -race ./... | tee /tmp/fixed; then exit 1; fi
+          for f in /tmp/baseline /tmp/fixed; do grep -E '^--- FAIL|^FAIL[[:space:]]' "$f" | cut -d ' ' -f1-3 | cut -f1-2 > "$f.fails"; cat "$f.fails"; done
+          diff /tmp/baseline.fails /tmp/fixed.fails
+          grep -F 'TestHotSpotParamRuleJsonArrayParser' /tmp/fixed.fails
+          go vet ./...
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.19.x"
+          cache: false
+      - name: tests
+        shell: bash
+        run: |
+          go test ./...
+          go test -run '^$' -bench=. -benchtime=1x ./...
