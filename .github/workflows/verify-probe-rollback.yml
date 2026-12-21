@@ -1,0 +1,99 @@
+name: verify-probe-rollback
+on:
+  push:
+    branches: [verify-probe-rollback]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check HEAD~2 HEAD~1
+          gofmt -d core/circuitbreaker/circuit_breaker{,_test}.go
+          git restore --source=HEAD~2 core/circuitbreaker/circuit_breaker.go
+          if go test -race -v ./core/circuitbreaker -run '^TestBlockedProbeRollbackMetric$' | tee /tmp/base; then exit 1; fi
+          grep -F -- '--- FAIL: TestBlockedProbeRollbackMetric' /tmp/base
+          git restore core/circuitbreaker/circuit_breaker.go
+          go test -race -v ./core/circuitbreaker -run '^TestBlockedProbeRollbackMetric$' -count=100
+          go test ./...
+          go test -run '^$' -bench=. -benchtime=1x ./...
+  root:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.18.x", "1.19.x", "1.26.x"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "${{ matrix.go }}"
+          cache: false
+      - name: root
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go test -race ./... -coverprofile=/tmp/coverage.txt -covermode=atomic
+          go vet ./...
+  modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.18.x", "1.19.x"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "${{ matrix.go }}"
+          cache: false
+      - name: modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for mod in consul etcdv3 k8s nacos apollo echo gear gin grpc micro; do
+            path=pkg/datasource/$mod
+            if [[ ! -d "$path" ]]; then path=pkg/adapters/$mod; fi
+            echo "Testing $path"
+            (cd "$path" && go test -timeout 5m -race -count=1 ./... -covermode=atomic -coverprofile=/tmp/mod.txt) || { echo "Failed: $path"; failed=1; }
+          done
+          exit $failed
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+      - name: lint
+        shell: bash
+        run: |
+          go run github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8 run --new-from-rev=HEAD~2 --timeout=10m ./...
